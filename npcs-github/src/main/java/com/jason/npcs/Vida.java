@@ -49,8 +49,16 @@ class Vida {
         }
         if (n.esperandoAqui) {
             n.setTarget(null);
-            if (n.pontoEspera == null) n.pontoEspera = n.blockPosition();
-            rondar(n, n.pontoEspera);
+            if (n.isPassenger()) { n.pontoEspera = null; return true; }
+            if (n.pontoEspera == null || n.distanceToSqr(Vec3.atBottomCenterOf(n.pontoEspera)) > 64) {
+                // foi carregado para outro lugar: passa a esperar onde foi deixado
+                if (n.onGround() || n.isInWater()) n.pontoEspera = n.blockPosition();
+                return true;
+            }
+            var itens = m.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, n.getBoundingBox().inflate(6),
+                    i -> !i.hasPickUpDelay() && n.inventario.canAddItem(i.getItem()));
+            if (!itens.isEmpty()) n.getNavigation().moveTo(itens.get(0), 0.9);
+            else rondar(n, n.pontoEspera);
             return true;
         }
         if (n.seguindo != null) {
@@ -122,9 +130,14 @@ class Vida {
         n.getNavigation().stop();
         float yaw = n.tipoInteracao == BEIJO ? n.direcao : p.getYRot();
         Vec3 frente = Vec3.directionFromRotation(0, yaw);
-        Vec3 alvo = n.tipoInteracao == MAOS ? p.position().add(-frente.z * 0.75, 0, frente.x * 0.75)
-                : p.position().add(frente.scale(n.tipoInteracao == BEIJO ? 0.55 : 0.45));
-        if (m.noCollision(n, n.getBoundingBox().move(alvo.subtract(n.position())))) n.setPos(alvo.x, alvo.y, alvo.z);
+        Vec3 alvo = n.tipoInteracao == MAOS ? p.position().add(-frente.z * 0.85, 0, frente.x * 0.85)
+                : p.position().add(frente.scale(n.tipoInteracao == BEIJO ? 0.6 : 0.5));
+        for (double subida : new double[]{0, 0.6, 1.05}) {
+            Vec3 tenta = alvo.add(0, subida, 0);
+            if (!m.noCollision(n, n.getBoundingBox().move(tenta.subtract(n.position())))) continue;
+            n.setPos(tenta.x, tenta.y, tenta.z);
+            break;
+        }
         float olhar = n.tipoInteracao == MAOS ? yaw : yaw + 180;
         n.setYRot(olhar); n.setYBodyRot(olhar); n.setYHeadRot(olhar); n.setXRot(0);
         n.setDeltaMovement(Vec3.ZERO);
@@ -163,18 +176,16 @@ class Vida {
     }
 
     static void pescar(Npc n) {
-        BlockPos agua = n.alvoBloco;
-        if (agua == null || !n.level().getFluidState(agua).is(FluidTags.WATER)) {
-            double melhor = 1e9;
-            for (BlockPos p : BlockPos.betweenClosed(n.blockPosition().offset(-16, -4, -16), n.blockPosition().offset(16, 2, 16))) {
-                if (!n.level().getFluidState(p).is(FluidTags.WATER) || !n.level().getBlockState(p.above()).isAir()) continue;
-                double d = p.distSqr(n.blockPosition());
-                if (d < melhor) { melhor = d; agua = p.immutable(); }
-            }
-            if (agua == null) { n.desistir("Não achei água por perto pra pescar."); return; }
-            n.alvoBloco = agua;
+        if (n.alvoBloco == null || n.margem == null || !n.level().getFluidState(n.alvoBloco).is(FluidTags.WATER)) {
+            if (!acharMargem(n)) { n.desistir("Não achei um lugar na beira da água pra pescar."); return; }
         }
-        if (!n.irAte(agua, 4.0)) return;
+        if (!n.irAte(n.margem, 1.3)) return;
+        if (n.distanceToSqr(Vec3.atBottomCenterOf(n.margem)) > 9) { // não conseguiu chegar: tenta outra margem
+            n.margensRuins.add(n.margem);
+            n.margem = null;
+            return;
+        }
+        n.getLookControl().setLookAt(Vec3.atCenterOf(n.alvoBloco));
         if (!n.getMainHandItem().is(Items.FISHING_ROD)) n.equiparMao(Items.FISHING_ROD);
         n.trabalhando(7, 14);
         if (n.getRandom().nextInt(14) != 0) return;
@@ -182,6 +193,30 @@ class Vida {
         n.inventario.addItem(new ItemStack(n.getRandom().nextInt(3) == 0 ? Items.SALMON : Items.COD));
         som(n, SoundEvents.FISHING_BOBBER_SPLASH);
         if (++n.progresso >= n.meta) n.concluirTarefa();
+    }
+
+    private static boolean livre(Npc n, BlockPos p) {
+        BlockState e = n.level().getBlockState(p);
+        return e.getCollisionShape(n.level(), p).isEmpty() && e.getFluidState().isEmpty();
+    }
+
+    private static boolean acharMargem(Npc n) {
+        double melhor = 1e9;
+        BlockPos aqui = n.blockPosition();
+        n.margem = null;
+        for (BlockPos agua : BlockPos.betweenClosed(aqui.offset(-40, -20, -40), aqui.offset(40, 4, 40))) {
+            if (agua.distSqr(aqui) >= melhor || !n.level().hasChunkAt(agua)
+                    || !n.level().getFluidState(agua).is(FluidTags.WATER) || !livre(n, agua.above())) continue;
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                for (int k = 1; k <= 2; k++) {
+                    BlockPos pe = agua.relative(d, k).above();
+                    if (n.margensRuins.contains(pe) || livre(n, pe.below()) || !livre(n, pe) || !livre(n, pe.above())) continue;
+                    double dist = pe.distSqr(aqui);
+                    if (dist < melhor) { melhor = dist; n.margem = pe.immutable(); n.alvoBloco = agua.immutable(); }
+                }
+            }
+        }
+        return n.margem != null;
     }
 
     private static int peixes(Npc n) { return n.contarItem(Items.COD) + n.contarItem(Items.SALMON); }

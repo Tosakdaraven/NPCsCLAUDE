@@ -135,6 +135,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     final Map<UUID, Integer> afinidade = new HashMap<>();
     final Map<UUID, int[]> ofertas = new HashMap<>();
     private final List<BlockPos> andaimes = new ArrayList<>();
+    BlockPos margem;
+    final java.util.Set<BlockPos> margensRuins = new java.util.HashSet<>();
     private final java.util.Set<Long> chunksPresos = new java.util.HashSet<>();
     private long chunkCentro = Long.MIN_VALUE;
     private int semProgresso, buscasFalhas, cacaTimer, acaoTimer;
@@ -448,6 +450,9 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         esperandoCom = null; esperandoAqui = false; seguindo = null; entregarTipo = null; pendenteTipo = null;
         setTarget(null); getNavigation().stop(); liberarReservas(); inalcançaveis.clear();
         jaBuscouFerramenta = false; buscasFalhas = 0; semProgresso = 0;
+        stopSleeping(); sentado = 0; hospedeAte = 0; porta = null; pedidoAbrigo = null;
+        if (parceiro != null) Vida.parar(this);
+        alvoBloco = null; margem = null; margensRuins.clear();
         tarefaTipo = tipo; tarefaDetalhe = detalhe; areaA = a; areaB = b;
         solicitante = p.getUUID(); tarefaDoPlayer = true;
         progresso = 0; tarefaTimer = 0; alvoBloco = null;
@@ -589,6 +594,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     // ---------------- cérebro ----------------
+
+    @Override public boolean isPushable() { return interacao() == 0 && super.isPushable(); }
+
+    @Override protected void doPush(Entity outro) {
+        if (interacao() == 0) super.doPush(outro);
+    }
 
     @Override public void aiStep() {
         updateSwingTime();

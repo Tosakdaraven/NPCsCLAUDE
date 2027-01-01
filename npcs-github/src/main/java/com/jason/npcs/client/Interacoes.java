@@ -59,6 +59,20 @@ public class Interacoes {
             querem.put(id, tipo == 1 ? "maos_jogador" : tipo == 2 ? "abraco" : "beijo");
             if (id == eu.getId()) { meuNpc = npc.getId(); meuTipo = tipo; }
         }
+        // mãos dadas: posiciona o NPC junto do jogador também no cliente, sem atraso
+        for (var e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof Npc npc) || npc.interacao() % 10 != 1) continue;
+            if (!(mc.level.getEntity(npc.interacao() / 10) instanceof AbstractClientPlayer p)) continue;
+            var f = net.minecraft.world.phys.Vec3.directionFromRotation(0, p.yBodyRot);
+            double dx = -f.z * 0.85, dz = f.x * 0.85;
+            npc.setPos(p.getX() + dx, p.getY(), p.getZ() + dz);
+            npc.xo = npc.xOld = p.xo + dx;
+            npc.yo = npc.yOld = p.yo;
+            npc.zo = npc.zOld = p.zo + dz;
+            npc.setYRot(p.yBodyRot);
+            npc.yBodyRot = npc.yHeadRot = p.yBodyRot;
+            npc.yBodyRotO = npc.yHeadRotO = p.yBodyRotO;
+        }
         for (AbstractClientPlayer p : mc.level.players()) {
             String nome = querem.get(p.getId());
             String antes = TOCANDO.get(p.getId());
@@ -107,6 +121,12 @@ public class Interacoes {
         if (meuTipo != 3) return;
         var in = e.getInput();
         in.forwardImpulse = 0; in.leftImpulse = 0; in.jumping = false; in.shiftKeyDown = false;
+    }
+
+    // esconde todo o HUD durante a cena
+    @SubscribeEvent
+    public static void semHud(net.minecraftforge.client.event.RenderGuiOverlayEvent.Pre e) {
+        if (meuTipo == 3) e.setCanceled(true);
     }
 
     @SubscribeEvent

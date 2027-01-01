@@ -182,6 +182,7 @@ public class Conversa {
             case "cacar" -> "caçar " + detalhe;
             case "minerar" -> "minerar " + detalhe;
             case "madeira" -> "pegar madeira de " + detalhe;
+            case "pescar" -> "pescar";
             default -> "fazer isso";
         };
         return tom(npc, escolher("Pode deixar, vou " + oque + " agora mesmo.",

@@ -240,7 +240,9 @@ public class Cliente {
             ModifierLayer<IAnimation> camada = CAMADAS.get(npc.getId());
             String nome = ANIM_ATUAL.get(npc.getId());
             // andando, a animação de ficar parado não pode travar braços e pernas
-            if (camada != null && camada.isActive() && !(andando && "parado".equals(nome))) {
+            if (camada != null && camada.isActive() && npc.isCrouching()) {
+                if ("maos_npc".equals(nome)) aplicar(camada, "leftArm", leftArm, Minecraft.getInstance().getFrameTime());
+            } else if (camada != null && camada.isActive() && !(andando && "parado".equals(nome))) {
                 float parcial = Minecraft.getInstance().getFrameTime();
                 camada.setupAnim(parcial);
                 aplicar(camada, "head", head, parcial);
