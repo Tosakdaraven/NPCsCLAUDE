@@ -71,6 +71,7 @@ public class Conversa {
 
     private static final String[][] INTENCOES = {
         {"estado", "como voce esta", "como vc ta", "como voce ta", "tudo bem", "tudo bom", "como vai", "ta bem", "esta bem"},
+        {"sonho", "sonho", "sonhos", "desejo"},
         {"oi", "oi", "ola", "eae", "opa", "salve", "bom dia", "boa tarde", "boa noite", "fala ai"},
         {"nome", "seu nome", "como se chama", "quem e voce", "qual o nome"},
         {"idade", "quantos anos", "sua idade", "idade"},
@@ -110,6 +111,7 @@ public class Conversa {
         String jogador = p.getName().getString();
         boolean f = npc.feminino();
         return switch (achado) {
+            case "sonho" -> "Meu sonho é " + npc.sonho + ". E o seu?";
             case "estado" -> npc.fome <= 6 ? "Com fome, pra ser " + (f ? "sincera" : "sincero") + ". E você?"
                     : npc.getHealth() < 10 ? "Meio " + (f ? "machucada" : "machucado") + ", mas vou melhorar. E você?"
                     : "Estou bem! E você, " + jogador + "?";

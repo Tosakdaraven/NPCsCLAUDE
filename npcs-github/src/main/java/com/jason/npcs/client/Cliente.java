@@ -84,13 +84,15 @@ public class Cliente {
             ANIM_ATUAL.remove(id);
             tocarAnim(npc, gesto % 10 == 1 ? "acenar" : gesto % 10 == 2 ? "falar" : "comer");
             FIXA.put(id, 30);
-        } else if (preso == 0) {
-            String nome = switch (npc.acao()) {
+        } else if (preso == 0 || npc.interacao() != 0) {
+            int tipo = npc.interacao() % 10;
+            String nome = tipo == 1 ? "maos_npc" : tipo == 2 ? "abraco" : tipo == 3 ? "beijo" : switch (npc.acao()) {
                 case 1 -> "guarda";
                 case 2 -> "cortar";
                 case 3 -> "minerar";
                 case 4 -> "plantar";
                 case 5 -> "construir";
+                case 7 -> "pescar";
                 default -> "parado";
             };
             tocarAnim(npc, nome);
@@ -207,6 +209,11 @@ public class Cliente {
             pose.popPose();
         }
 
+        @Override public net.minecraft.world.phys.Vec3 getRenderOffset(Npc npc, float parcial) {
+            double y = npc.acao() == 6 ? -0.45 : npc.isCrouching() ? -0.125 : 0;
+            return new net.minecraft.world.phys.Vec3(0, y, 0);
+        }
+
         @Override public ResourceLocation getTextureLocation(Npc npc) {
             return npc.feminino() ? SKINS_F[Math.floorMod(npc.pele(), 6)] : SKINS_M[Math.floorMod(npc.pele(), 6)];
         }
@@ -217,9 +224,11 @@ public class Cliente {
 
         @Override public void setupAnim(Npc npc, float balanco, float qtdBalanco, float idade,
                                         float yawCabeca, float pitchCabeca) {
+            crouching = npc.isCrouching();
+            if (npc.acao() == 6) riding = true;
             super.setupAnim(npc, balanco, qtdBalanco, idade, yawCabeca, pitchCabeca);
             // andar: pernas e braços alternando
-            boolean andando = qtdBalanco > 0.05F;
+            boolean andando = qtdBalanco > 0.05F && npc.acao() != 6;
             float ciclo = balanco * 0.6662F, amp = Math.min(1F, qtdBalanco) * 1.15F;
             if (andando) {
                 rightLeg.xRot = (float) Math.cos(ciclo) * amp;
@@ -238,7 +247,7 @@ public class Cliente {
                 aplicar(camada, "torso", body, parcial);
                 aplicar(camada, "rightArm", rightArm, parcial);
                 aplicar(camada, "leftArm", leftArm, parcial);
-                if (!andando) {
+                if (!andando && npc.acao() != 6) {
                     aplicar(camada, "rightLeg", rightLeg, parcial);
                     aplicar(camada, "leftLeg", leftLeg, parcial);
                 }
@@ -313,7 +322,26 @@ public class Cliente {
                         () -> { Rede.simples(atual.id(), 0); onClose(); });
                 extra += 26;
             }
+            if (atual.estadoCivil().equals("Casado com você")) {
+                botao("Interação", y + extra, () -> Minecraft.getInstance().setScreen(new TelaInteracao()));
+                extra += 26;
+            }
             botao("Fechar", y + extra, this::onClose);
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float pt) {
+            fundo(g); super.render(g, mx, my, pt);
+        }
+    }
+
+    private static class TelaInteracao extends TelaBase {
+        @Override protected void init() {
+            int y = height / 2 - 70;
+            String[] nomes = {"Dar as mãos", "Abraçar", "Beijar", "Marcar esta casa como residência"};
+            for (int i = 0; i < 4; i++) {
+                int acao = 6 + i;
+                botao(nomes[i], y + i * 26, () -> { Rede.simples(atual.id(), acao); onClose(); });
+            }
+            botao("Voltar", y + 104, () -> Minecraft.getInstance().setScreen(new MenuNpc()));
         }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
             fundo(g); super.render(g, mx, my, pt);
@@ -338,7 +366,8 @@ public class Cliente {
             botao("Minerar", y + 104, () -> Minecraft.getInstance().setScreen(
                     new TelaEscolha("minerar", new String[][]{{"Carvão", "carvao"}, {"Ferro", "ferro"},
                             {"Ouro", "ouro"}, {"Diamante", "diamante"}, {"Pedra", "pedra"}})));
-            botao("Voltar", y + 130, () -> Minecraft.getInstance().setScreen(new MenuNpc()));
+            botao("Pescar", y + 130, () -> { Rede.tarefa(atual.id(), "pescar", "peixe", null, null, 8); onClose(); });
+            botao("Voltar", y + 156, () -> Minecraft.getInstance().setScreen(new MenuNpc()));
         }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
             fundo(g); super.render(g, mx, my, pt);
@@ -394,9 +423,8 @@ public class Cliente {
         @Override protected void renderBg(GuiGraphics g, float pt, int mx, int my) {
             g.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xD8202020);
             g.fill(leftPos + 30, topPos + 16, leftPos + 86, topPos + 86, 0xFF000000);
-            g.drawString(font, "Crafting", leftPos + 116, topPos + 16, 0xFFFFFF);
             g.drawString(font, "Mochila do NPC", leftPos + 8, topPos + 104, 0xFFFFFF);
-            g.drawString(font, "Mão  Escudo", leftPos + 40, topPos + 110, 0xAAAAAA);
+            g.drawString(font, "Mão   Escudo", leftPos + 98, topPos + 60, 0xAAAAAA);
             // slots
             for (var slot : menu.slots)
                 g.fill(leftPos + slot.x - 1, topPos + slot.y - 1, leftPos + slot.x + 17, topPos + slot.y + 17, 0xFF555555);
