@@ -601,6 +601,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         if (interacao() == 0) super.doPush(outro);
     }
 
+    @Override public float getPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes tipo) {
+        if (tipo == net.minecraft.world.level.pathfinder.BlockPathTypes.DAMAGE_FIRE) return -1;
+        if (tipo == net.minecraft.world.level.pathfinder.BlockPathTypes.DANGER_FIRE) return 16;
+        return super.getPathfindingMalus(tipo);
+    }
+
     @Override public void aiStep() {
         updateSwingTime();
         super.aiStep();
@@ -735,8 +741,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
                 || level().getBlockState(aqui.below()).is(Blocks.CACTUS)
                 || level().getBlockState(aqui.below()).is(Blocks.CAMPFIRE);
         if (!perigo) return;
-        setDeltaMovement(getDeltaMovement().x, 0.45, getDeltaMovement().z);
-        hasImpulse = true;
+        if (onGround()) {
+            setDeltaMovement(getDeltaMovement().x, 0.45, getDeltaMovement().z);
+            hasImpulse = true;
+        }
         for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
             BlockPos lado = aqui.relative(dir, 2);
             if (level().getBlockState(lado).isAir() && level().getBlockState(lado.below()).isSolid()) {
@@ -770,8 +778,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
                 return;
             }
             if (random.nextDouble() < 0.6) {
-                tarefaTipo = "construir"; tarefaDetalhe = "acampamento"; tarefaDoPlayer = false;
-                prepararConstrucao("acampamento", blockPosition());
+                acampar();
                 return;
             }
         }
@@ -781,6 +788,23 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             }
         }
         vidaPropria();
+    }
+
+    private void acampar() {
+        if (!onGround()) return;
+        for (BlockPos p : BlockPos.betweenClosed(blockPosition().offset(-16, -4, -16), blockPosition().offset(16, 4, 16))) {
+            if (!level().getBlockState(p).is(net.minecraft.tags.BlockTags.CAMPFIRES)) continue;
+            if (p.distSqr(blockPosition()) > 12) getNavigation().moveTo(p.getX() + 2.5, p.getY(), p.getZ() + 0.5, 0.8);
+            return;
+        }
+        for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos base = blockPosition().relative(d, 3);
+            if (!level().getBlockState(base).canBeReplaced() || !level().getFluidState(base).isEmpty()
+                    || !level().getBlockState(base.below()).isSolidRender(level(), base.below())) continue;
+            tarefaTipo = "construir"; tarefaDetalhe = "acampamento"; tarefaDoPlayer = false; progresso = 0;
+            prepararConstrucao("acampamento", base);
+            return;
+        }
     }
 
     private void vidaPropria() {
@@ -794,9 +818,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         } else if (hora > 12500 && hora < 23000 && casaFeita && casaPos != null) {
             getNavigation().moveTo(casaPos.getX(), casaPos.getY(), casaPos.getZ(), 1.0);
         } else if (hora > 12500 && hora < 23000 && r < 0.5) {
-            tarefaTipo = "construir"; tarefaDetalhe = "acampamento";
-            tarefaDoPlayer = false; progresso = 0;
-            prepararConstrucao("acampamento", blockPosition());
+            acampar();
         } else if (troncos < (casaFeita ? 6 : 12)) comecarSozinho("madeira", "carvalho");
         else if (fome <= 10 || r < 0.3) comecarSozinho("cacar", "porco");
         else if (r < 0.5) comecarSozinho("minerar", getMainHandItem().is(Items.WOODEN_PICKAXE)
@@ -993,6 +1015,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         if (filaEstados.get(0).is(Blocks.OAK_PLANKS)) consumir(Items.OAK_PLANKS, 1);
         BlockState atual = level().getBlockState(pos);
         BlockState novo = filaEstados.get(0);
+        if ((novo.is(Blocks.CAMPFIRE) || novo.is(Blocks.OAK_LOG) || novo.is(Blocks.TORCH))
+                && "acampamento".equals(tarefaDetalhe)
+                && !level().getBlockState(pos.below()).isSolidRender(level(), pos.below())) {
+            filaConstrucao.remove(0); filaEstados.remove(0);
+            return;
+        }
         if (novo.is(Blocks.RED_BED)) {
             BlockPos cabeceira = pos.north();
             if (atual.canBeReplaced() && level().getBlockState(cabeceira).canBeReplaced()) {
@@ -1165,6 +1193,14 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
 
     @Override public boolean hurt(DamageSource fonte, float qtd) {
         boolean ok = super.hurt(fonte, qtd);
+        if (ok && !level().isClientSide && onGround() && random.nextFloat() < 0.3F
+                && fonte.getDirectEntity() instanceof LivingEntity atacante && !getMainHandItem().isEmpty()
+                && net.minecraftforge.fml.ModList.get().isLoaded("soulsmoves")) {
+            Vec3 fuga = position().subtract(atacante.position()).multiply(1, 0, 1).normalize().scale(0.6);
+            setDeltaMovement(fuga.x, 0.2, fuga.z);
+            hurtMarked = true;
+            gesticular(4);
+        }
         if (ok && !level().isClientSide && fonte.getEntity() instanceof LivingEntity agressor
                 && !(agressor instanceof Player) && getHealth() < 10) {
             fugindoTimer = 100; fugirDe = agressor.position(); tarefaTipo = null; setTarget(null);

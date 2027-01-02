@@ -62,7 +62,7 @@ public class Cliente {
 
     private static void tocarAnim(Npc npc, String nome) {
         if (nome.equals(ANIM_ATUAL.get(npc.getId()))) return;
-        var anim = PlayerAnimationRegistry.getAnimation(new ResourceLocation(NpcsMod.ID, nome));
+        var anim = PlayerAnimationRegistry.getAnimation(nome.indexOf(':') >= 0 ? new ResourceLocation(nome) : new ResourceLocation(NpcsMod.ID, nome));
         if (anim == null) return;
         CAMADAS.computeIfAbsent(npc.getId(), k -> new ModifierLayer<>()).setAnimation(new KeyframeAnimationPlayer(anim));
         ANIM_ATUAL.put(npc.getId(), nome);
@@ -78,8 +78,20 @@ public class Cliente {
         if (golpe) {
             int n = COMBO.merge(id, 1, Integer::sum) % 3;
             ANIM_ATUAL.remove(id);
-            tocarAnim(npc, "golpe" + (n + 1));
-            FIXA.put(id, 12);
+            // com o Souls Moves, espada e machado usam os movesets dele
+            String moveset = null;
+            if (net.minecraftforge.fml.ModList.get().isLoaded("soulsmoves")) {
+                var arma = npc.getMainHandItem().getItem();
+                int golpes = COMBO.get(id);
+                if (arma instanceof net.minecraft.world.item.SwordItem) moveset = "soulsmoves:sword_" + (golpes % 5 + 1);
+                else if (arma instanceof net.minecraft.world.item.AxeItem) moveset = "soulsmoves:axe_" + (golpes % 4 + 1);
+            }
+            tocarAnim(npc, moveset != null ? moveset : "golpe" + (n + 1));
+            FIXA.put(id, moveset != null ? 20 : 12);
+        } else if (antes != null && antes != gesto && gesto % 10 == 4) {
+            ANIM_ATUAL.remove(id);
+            tocarAnim(npc, "soulsmoves:backstep");
+            FIXA.put(id, 14);
         } else if (antes != null && antes != gesto && gesto % 10 > 0) {
             ANIM_ATUAL.remove(id);
             tocarAnim(npc, gesto % 10 == 1 ? "acenar" : gesto % 10 == 2 ? "falar" : "comer");
@@ -167,6 +179,7 @@ public class Cliente {
     }
 
     public static class DesenhoNpc extends HumanoidMobRenderer<Npc, PlayerModel<Npc>> {
+        private final PlayerModel<Npc> modeloProprio;
         private static final ResourceLocation[] SKINS_F = new ResourceLocation[6];
         private static final ResourceLocation[] SKINS_M = new ResourceLocation[6];
         static {
@@ -178,10 +191,12 @@ public class Cliente {
 
         public DesenhoNpc(EntityRendererProvider.Context ctx) {
             super(ctx, new ModeloNpc(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
+            modeloProprio = this.model;
         }
 
         @Override public void render(Npc npc, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffer, int luz) {
+            this.model = modeloProprio;
             super.render(npc, yaw, partial, pose, buffer, luz);
             String texto = BALOES.get(npc.getId());
             if (texto == null || System.currentTimeMillis() > BALAO_ATE.getOrDefault(npc.getId(), 0L)) return;
@@ -246,10 +261,11 @@ public class Cliente {
                 float parcial = Minecraft.getInstance().getFrameTime();
                 camada.setupAnim(parcial);
                 aplicar(camada, "head", head, parcial);
-                aplicar(camada, "torso", body, parcial);
+                boolean souls = nome != null && nome.startsWith("soulsmoves:");
+                aplicar(camada, souls ? "body" : "torso", body, parcial);
                 aplicar(camada, "rightArm", rightArm, parcial);
                 aplicar(camada, "leftArm", leftArm, parcial);
-                if (!andando && npc.acao() != 6) {
+                if ((!andando || souls) && npc.acao() != 6) {
                     aplicar(camada, "rightLeg", rightLeg, parcial);
                     aplicar(camada, "leftLeg", leftLeg, parcial);
                 }
@@ -286,7 +302,19 @@ public class Cliente {
         }
         void infoEsquerda(GuiGraphics g) {
             int x = 24, y = height / 2 - 70;
-            g.fill(x - 8, y - 10, x + 150, y + 92, 0x66000000);
+            g.fill(x - 8, y - 10, x + 150, y + 124, 0x66000000);
+            var mundo = Minecraft.getInstance().level;
+            if (mundo != null && mundo.getEntity(atual.id()) instanceof Npc npc) {
+                int vida = (int) Math.ceil(npc.getHealth()), total = (int) Math.ceil(npc.getMaxHealth() / 2);
+                g.drawString(font, "Vida: " + (vida / 2F) + " de " + total + " corações", x, y + 96, 0xFF6060);
+                var icones = new ResourceLocation("textures/gui/icons.png");
+                for (int i = 0; i < total; i++) {
+                    int cx = x + (i % 10) * 9, cy = y + 108 + (i / 10) * 10;
+                    g.blit(icones, cx, cy, 16, 0, 9, 9);
+                    if (vida >= i * 2 + 2) g.blit(icones, cx, cy, 52, 0, 9, 9);
+                    else if (vida == i * 2 + 1) g.blit(icones, cx, cy, 61, 0, 9, 9);
+                }
+            }
             g.drawString(font, atual.nome(), x, y, 0xFFFFFF);
             g.drawString(font, atual.genero() + ", " + atual.personalidade(), x, y + 16, 0xCCCCCC);
             g.drawString(font, "Idade: " + atual.idade() + " anos", x, y + 32, 0xCCCCCC);
