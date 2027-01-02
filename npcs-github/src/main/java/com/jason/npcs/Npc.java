@@ -234,7 +234,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     @Override protected void registerGoals() {
-        goalSelector.addGoal(0, new FloatGoal(this));
+        goalSelector.addGoal(0, new FloatGoal(this) {
+            @Override public boolean canUse() { return !mergulhando && super.canUse(); }
+            @Override public boolean canContinueToUse() { return canUse(); }
+        });
         goalSelector.addGoal(2, new RangedBowAttackGoal<>(this, 1.0, 20, 16F) {
             @Override public boolean canUse() {
                 return getMainHandItem().is(Items.BOW) && super.canUse();
@@ -272,7 +275,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     String movimento() {
-        if (!esperandoAqui && protegendo()) return "protegendo"; return esperandoAqui ? "esperando" : seguindo != null ? "seguindo" : "livre"; }
+        return esperandoAqui ? "esperando" : seguindo != null ? "seguindo" : protegendo() ? "protegendo" : "livre";
+    }
 
     @Override public void performRangedAttack(LivingEntity alvo, float forca) {
         Arrow flecha = new Arrow(level(), this);
@@ -614,15 +618,48 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     @Override public float getPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes tipo) {
         if (tipo == net.minecraft.world.level.pathfinder.BlockPathTypes.DAMAGE_FIRE) return -1;
         if (tipo == net.minecraft.world.level.pathfinder.BlockPathTypes.DANGER_FIRE) return 16;
+        if (tipo == net.minecraft.world.level.pathfinder.BlockPathTypes.WATER) return 0;
         return super.getPathfindingMalus(tipo);
     }
 
     @Override public void aiStep() {
         updateSwingTime();
         super.aiStep();
+        if (!level().isClientSide) nadar();
     }
 
     boolean protegendo() { return guarda != null && level().getGameTime() < guardaAte; }
+
+    private boolean mergulhando;
+
+    /** Nada de verdade: vai atras do alvo, de quem segue ou do destino, mergulhando se preciso. */
+    private void nadar() {
+        mergulhando = false;
+        Entity guia = getTarget();
+        if (guia == null && seguindo != null && level() instanceof ServerLevel m)
+            guia = m.getServer().getPlayerList().getPlayer(seguindo);
+        Vec3 destino = guia != null && guia.level() == level() ? guia.position()
+                : !getNavigation().isDone() && getNavigation().getTargetPos() != null
+                ? Vec3.atBottomCenterOf(getNavigation().getTargetPos()) : null;
+        if (isInWater()) setAirSupply(getMaxAirSupply()); // NPC nao se afoga
+        Vec3 d = destino == null ? Vec3.ZERO : destino.subtract(position());
+        double plano = Math.sqrt(d.x * d.x + d.z * d.z);
+        if (!isInWater() || destino == null || parceiro != null || (plano < 2 && Math.abs(d.y) < 1.5)) {
+            if (getPose() == net.minecraft.world.entity.Pose.SWIMMING) setPose(net.minecraft.world.entity.Pose.STANDING);
+            return;
+        }
+        mergulhando = guia != null && guia.isUnderWater();
+        double vy = mergulhando ? Math.max(-0.16, Math.min(0.16, d.y * 0.1)) : isUnderWater() ? 0.12 : getDeltaMovement().y;
+        if (horizontalCollision) vy = 0.32; // sair pela margem
+        double passo = guia != null && guia.isSprinting() ? 0.24 : 0.15;
+        double k = plano < 0.01 ? 0 : passo / plano;
+        setDeltaMovement(d.x * k, vy, d.z * k);
+        float yaw = (float) (Math.atan2(d.z, d.x) * 180 / Math.PI) - 90;
+        setYRot(yaw);
+        setYBodyRot(yaw);
+        boolean fundo = level().getFluidState(blockPosition().below()).is(net.minecraft.tags.FluidTags.WATER);
+        setPose(fundo ? net.minecraft.world.entity.Pose.SWIMMING : net.minecraft.world.entity.Pose.STANDING);
+    }
 
     public int interacao() { return entityData.get(INTERACAO); }
     void sincronizarInteracao(int v) { entityData.set(INTERACAO, v); }
@@ -1206,8 +1243,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     @Override public boolean hurt(DamageSource fonte, float qtd) {
         boolean ok = super.hurt(fonte, qtd);
         if (ok && !level().isClientSide && onGround() && random.nextFloat() < 0.3F
-                && fonte.getDirectEntity() instanceof LivingEntity atacante && !getMainHandItem().isEmpty()
-                && net.minecraftforge.fml.ModList.get().isLoaded("soulsmoves")) {
+                && fonte.getDirectEntity() instanceof LivingEntity atacante && !getMainHandItem().isEmpty()) {
             Vec3 fuga = position().subtract(atacante.position()).multiply(1, 0, 1).normalize().scale(0.6);
             setDeltaMovement(fuga.x, 0.2, fuga.z);
             hurtMarked = true;

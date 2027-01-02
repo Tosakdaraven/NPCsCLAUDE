@@ -49,7 +49,7 @@ class Vida {
             if (m.getGameTime() > n.hospedeAte || m.isDay()) { n.hospedeAte = 0; n.pontoHospede = null; }
             else { rondar(n, n.pontoHospede); return true; }
         }
-        if (n.guarda != null && !n.esperandoAqui && n.tarefaTipo == null && proteger(n, m)) return true;
+        if (n.guarda != null && !n.esperandoAqui && (n.tarefaTipo == null || !n.tarefaDoPlayer) && proteger(n, m)) return true;
         if (n.esperandoAqui) {
             n.setTarget(null);
             if (n.isPassenger()) { n.pontoEspera = null; return true; }
@@ -91,7 +91,7 @@ class Vida {
     /** Seguindo: corre, pula e agacha junto com o jogador. */
     private static void imitar(Npc n, ServerPlayer dono) {
         boolean agachado = dono.isCrouching();
-        n.setPose(agachado ? Pose.CROUCHING : Pose.STANDING);
+        if (!n.isInWater()) n.setPose(agachado ? Pose.CROUCHING : Pose.STANDING);
         n.setSprinting(dono.isSprinting());
         double d = n.distanceTo(dono);
         if (d > 32) n.teleportTo(dono.getX(), dono.getY(), dono.getZ());
@@ -407,6 +407,8 @@ class Vida {
             return false;
         }
         if (dono == null || dono.level() != m) return false;
+        boolean alianca = n.guardaAte == Long.MAX_VALUE;
+        if (alianca && n.distanceTo(dono) > 24) return false;
         var alvo = n.getTarget();
         if (alvo == null || !alvo.isAlive() || alvo.distanceTo(dono) > 20 || alvo instanceof net.minecraft.world.entity.player.Player) {
             alvo = dono.getLastHurtByMob();
@@ -419,6 +421,7 @@ class Vida {
             n.setTarget(alvo);
         }
         if (alvo != null) armar(n);
+        else if (alianca) return false; // casados: so defende; seguir so pelo botao
         else imitar(n, dono);
         return true;
     }

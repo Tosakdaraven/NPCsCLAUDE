@@ -79,18 +79,19 @@ public class Cliente {
             int n = COMBO.merge(id, 1, Integer::sum) % 3;
             ANIM_ATUAL.remove(id);
             // com o Souls Moves, espada e machado usam os movesets dele
+            var arma = npc.getMainHandItem().getItem();
             String moveset = null;
-            if (net.minecraftforge.fml.ModList.get().isLoaded("soulsmoves")) {
-                var arma = npc.getMainHandItem().getItem();
+            if (arma instanceof net.minecraft.world.item.TieredItem) {
                 int golpes = COMBO.get(id);
-                if (arma instanceof net.minecraft.world.item.SwordItem) moveset = "soulsmoves:sword_" + (golpes % 5 + 1);
-                else if (arma instanceof net.minecraft.world.item.AxeItem) moveset = "soulsmoves:axe_" + (golpes % 4 + 1);
+                boolean machado = arma instanceof net.minecraft.world.item.AxeItem;
+                int total = machado ? 5 : 6, passo = golpes % total + 1; // o ultimo do combo e o golpe pesado
+                moveset = "souls_" + (machado ? "axe_" : "sword_") + (passo == total ? "heavy" : String.valueOf(passo));
             }
             tocarAnim(npc, moveset != null ? moveset : "golpe" + (n + 1));
-            FIXA.put(id, moveset != null ? 20 : 12);
+            FIXA.put(id, moveset != null ? 22 : 12);
         } else if (antes != null && antes != gesto && gesto % 10 == 4) {
             ANIM_ATUAL.remove(id);
-            tocarAnim(npc, "soulsmoves:backstep");
+            tocarAnim(npc, "souls_backstep");
             FIXA.put(id, 14);
         } else if (antes != null && antes != gesto && gesto % 10 > 0) {
             ANIM_ATUAL.remove(id);
@@ -233,6 +234,27 @@ public class Cliente {
             return Math.floorMod(npc.pele(), npc.feminino() ? com.jason.npcs.Skins.FEMININAS : com.jason.npcs.Skins.MASCULINAS);
         }
 
+        @Override protected void setupRotations(Npc npc, PoseStack pose, float idade, float yaw, float parcial) {
+            super.setupRotations(npc, pose, idade, yaw, parcial);
+            float nado = npc.getSwimAmount(parcial);
+            if (nado > 0) { // deita o corpo na agua
+                float alvo = npc.isInWater() ? -90 - npc.getXRot() : -90;
+                pose.mulPose(com.mojang.math.Axis.XP.rotationDegrees(net.minecraft.util.Mth.lerp(nado, 0, alvo)));
+                if (npc.isVisuallySwimming()) pose.translate(0, -1, 0.3);
+            }
+            ModifierLayer<IAnimation> camada = CAMADAS.get(npc.getId());
+            String nome = ANIM_ATUAL.get(npc.getId());
+            if (camada == null || nome == null || !nome.startsWith("souls_") || !camada.isActive()) return;
+            camada.setupAnim(parcial);
+            Vec3f p = camada.get3DTransform("body", TransformType.POSITION, parcial, new Vec3f(0, 0, 0));
+            Vec3f r = camada.get3DTransform("body", TransformType.ROTATION, parcial, new Vec3f(0, 0, 0));
+            pose.translate(p.getX(), p.getY() + 0.7, p.getZ());
+            pose.mulPose(com.mojang.math.Axis.ZP.rotation(r.getZ()));
+            pose.mulPose(com.mojang.math.Axis.YP.rotation(r.getY()));
+            pose.mulPose(com.mojang.math.Axis.XP.rotation(r.getX()));
+            pose.translate(0, -0.7, 0);
+        }
+
         @Override public net.minecraft.world.phys.Vec3 getRenderOffset(Npc npc, float parcial) {
             double y = npc.acao() == 6 ? -0.45 : npc.isCrouching() ? -0.125 : 0;
             return new net.minecraft.world.phys.Vec3(0, y, 0);
@@ -251,7 +273,9 @@ public class Cliente {
                                         float yawCabeca, float pitchCabeca) {
             crouching = npc.isCrouching();
             if (npc.acao() == 6) riding = true;
+            for (ModelPart parte : new ModelPart[]{head, body, rightArm, leftArm, rightLeg, leftLeg}) parte.resetPose();
             super.setupAnim(npc, balanco, qtdBalanco, idade, yawCabeca, pitchCabeca);
+            if (npc.isVisuallySwimming()) { copiarCamadas(); return; } // mantem o nado do jogo
             // andar: pernas e braços alternando
             boolean andando = qtdBalanco > 0.05F && npc.acao() != 6;
             float ciclo = balanco * 0.6662F, amp = Math.min(1F, qtdBalanco) * 1.15F;
@@ -271,8 +295,15 @@ public class Cliente {
                 float parcial = Minecraft.getInstance().getFrameTime();
                 camada.setupAnim(parcial);
                 aplicar(camada, "head", head, parcial);
-                boolean souls = nome != null && nome.startsWith("soulsmoves:");
-                aplicar(camada, souls ? "body" : "torso", body, parcial);
+                boolean souls = nome != null && nome.startsWith("souls_");
+                if (!souls) aplicar(camada, "torso", body, parcial); // no souls, "body" gira o corpo inteiro
+                if (souls) {
+                    mover(camada, "head", head, parcial);
+                    mover(camada, "rightArm", rightArm, parcial);
+                    mover(camada, "leftArm", leftArm, parcial);
+                    mover(camada, "rightLeg", rightLeg, parcial);
+                    mover(camada, "leftLeg", leftLeg, parcial);
+                }
                 aplicar(camada, "rightArm", rightArm, parcial);
                 aplicar(camada, "leftArm", leftArm, parcial);
                 if ((!andando || souls) && npc.acao() != 6) {
@@ -290,6 +321,13 @@ public class Cliente {
             leftSleeve.copyFrom(leftArm);
             rightPants.copyFrom(rightLeg);
             leftPants.copyFrom(leftLeg);
+        }
+
+        private void mover(ModifierLayer<IAnimation> camada, String nome, ModelPart parte, float parcial) {
+            Vec3f pos = camada.get3DTransform(nome, TransformType.POSITION, parcial, new Vec3f(parte.x, parte.y, parte.z));
+            parte.x = pos.getX();
+            parte.y = pos.getY();
+            parte.z = pos.getZ();
         }
 
         private void aplicar(ModifierLayer<IAnimation> camada, String nome, ModelPart parte, float parcial) {
