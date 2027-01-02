@@ -32,6 +32,8 @@ class Vida {
 
     /** Devolve true quando este comportamento substitui a rotina normal neste tick. */
     static boolean tick(Npc n, ServerLevel m) {
+        cuidar(n, m);
+        if (n.inimigo != null && duelar(n, m)) return true;
         if (n.parceiro != null) return interagir(n, m);
         if (n.isSleeping()) {
             if (m.isDay() || n.getTarget() != null) n.stopSleeping();
@@ -47,6 +49,7 @@ class Vida {
             if (m.getGameTime() > n.hospedeAte || m.isDay()) { n.hospedeAte = 0; n.pontoHospede = null; }
             else { rondar(n, n.pontoHospede); return true; }
         }
+        if (n.guarda != null && !n.esperandoAqui && n.tarefaTipo == null && proteger(n, m)) return true;
         if (n.esperandoAqui) {
             n.setTarget(null);
             if (n.isPassenger()) { n.pontoEspera = null; return true; }
@@ -226,6 +229,15 @@ class Vida {
         String t = Conversa.limpar(texto);
         boolean sim = t.matches(".* (sim|aceito|fechado|pode|claro|ok|beleza) .*");
         boolean nao = t.matches(".* (nao|recuso|caro demais) .*");
+        if (p.getUUID().equals(n.pedidoEmprestimo) && (sim || nao)) {
+            n.pedidoEmprestimo = null;
+            if (nao) return "Tudo bem, amor. Eu me viro.";
+            if (!cobrar(p, n.pedidoItem.getItem(), n.pedidoItem.getCount())) return "Você também está sem. Deixa pra lá!";
+            n.emprestimo = n.pedidoItem.copy();
+            n.inventario.addItem(n.pedidoItem.copy());
+            n.cobrarEm = n.level().getGameTime() + 24000;
+            return "Obrigado, amor! Eu devolvo assim que der.";
+        }
         if (p.getUUID().equals(n.pedidoAbrigo) && (sim || nao)) {
             n.pedidoAbrigo = null;
             if (nao) return "Tudo bem, desculpa incomodar.";
@@ -281,6 +293,197 @@ class Vida {
         n.inventario.addItem(new ItemStack(Items.EMERALD, preco));
         n.ofertas.remove(p.getUUID());
         return "Fechado! " + q + " peixe(s) por " + preco + " esmeralda(s).";
+    }
+
+    private static boolean cobrar(ServerPlayer p, net.minecraft.world.item.Item item, int qtd) {
+        var inv = p.getInventory();
+        int tem = 0;
+        for (ItemStack s : inv.items) if (s.is(item)) tem += s.getCount();
+        if (tem < qtd) return false;
+        for (ItemStack s : inv.items) {
+            if (qtd <= 0 || !s.is(item)) continue;
+            int tira = Math.min(qtd, s.getCount());
+            s.shrink(tira);
+            qtd -= tira;
+        }
+        return true;
+    }
+
+    /** Casados: cura, comida, pedido de emprestimo e devolucao. */
+    private static void cuidar(Npc n, ServerLevel m) {
+        if (n.tickCount % 20 != 0 || n.conjuge == null || n.inimigo != null) return;
+        for (ServerPlayer p : m.players()) {
+            if (!n.casadoCom(p) || n.distanceTo(p) > 12 || !p.isAlive() || !n.hasLineOfSight(p)) continue;
+            long agora = m.getGameTime();
+            if (p.getHealth() <= 10 && agora >= n.proximaCura && !p.isCreative()) {
+                n.proximaCura = agora + 600;
+                n.swing(InteractionHand.MAIN_HAND);
+                m.levelEvent(2007, p.blockPosition(), 0xF82423); // estilhaco de pocao
+                p.heal(8); // 4 coracoes
+                n.falarPerto(p, "Aguenta, amor! Toma essa poção.");
+            }
+            if (p.getFoodData().getFoodLevel() <= 12 && agora >= n.proximaComida) {
+                for (int i = 0; i < n.inventario.getContainerSize(); i++) {
+                    ItemStack s = n.inventario.getItem(i);
+                    var comida = s.getItem().getFoodProperties();
+                    if (comida == null || !comida.getEffects().isEmpty()) continue;
+                    ItemHandlerHelper.giveItemToPlayer(p, s.split(1));
+                    n.proximaComida = agora + 1200;
+                    n.falarPerto(p, "Você parece com fome. Come isso aqui.");
+                    break;
+                }
+            }
+            if (!n.emprestimo.isEmpty() && agora >= n.cobrarEm
+                    && n.contarItem(n.emprestimo.getItem()) >= n.emprestimo.getCount()) {
+                int falta = n.emprestimo.getCount();
+                for (int i = 0; i < n.inventario.getContainerSize() && falta > 0; i++) {
+                    ItemStack s = n.inventario.getItem(i);
+                    if (!s.is(n.emprestimo.getItem())) continue;
+                    int tira = Math.min(falta, s.getCount());
+                    ItemHandlerHelper.giveItemToPlayer(p, s.split(tira));
+                    falta -= tira;
+                }
+                n.emprestimo = ItemStack.EMPTY;
+                n.falarPerto(p, "Aqui está o que eu te devia. Obrigado!");
+            }
+            // raro: a cada 5 minutos, 1 chance em 5
+            if (n.tickCount % 6000 == 0 && n.getRandom().nextInt(5) == 0 && n.emprestimo.isEmpty()) {
+                boolean diamante = n.getRandom().nextInt(3) == 0;
+                var item = diamante ? Items.DIAMOND : Items.EMERALD;
+                if (n.contarItem(item) > 0) continue;
+                n.pedidoItem = new ItemStack(item, diamante ? 1 : 2 + n.getRandom().nextInt(3));
+                n.pedidoEmprestimo = p.getUUID();
+                n.falarPerto(p, "Amor, me empresta " + n.pedidoItem.getCount() + (diamante ? " diamante" : " esmeraldas")
+                        + "? Clique em mim e responda sim ou não.");
+            }
+        }
+    }
+
+    /** Pega a melhor arma da mochila se nao estiver com uma na mao. */
+    static void armar(Npc n) {
+        if (arma(n.getMainHandItem())) return;
+        for (int i = 0; i < n.inventario.getContainerSize(); i++) {
+            ItemStack s = n.inventario.getItem(i);
+            if (!arma(s)) continue;
+            ItemStack antiga = n.getMainHandItem().copy();
+            n.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, s.copy());
+            n.inventario.setItem(i, antiga);
+            return;
+        }
+    }
+
+    private static boolean arma(ItemStack s) {
+        return s.getItem() instanceof net.minecraft.world.item.SwordItem
+                || s.getItem() instanceof net.minecraft.world.item.AxeItem || s.is(Items.BOW);
+    }
+
+    static void contratar(Npc n, ServerPlayer p) {
+        if (n.distanceTo(p) > 8 || p.getUUID().equals(n.inimigo)) return;
+        boolean casado = n.casadoCom(p);
+        if (n.protegendo() && p.getUUID().equals(n.guarda)) {
+            if (n.esperandoAqui) n.esperandoAqui = false;
+            else if (casado) { n.guarda = null; n.setTarget(null); n.falarPerto(p, "Tudo bem. Se precisar, é só chamar."); }
+            return;
+        }
+        if (n.protegendo()) { n.falarPerto(p, "Já estou a serviço de outra pessoa."); return; }
+        if (!casado && !cobrar(p, Items.EMERALD, 8)) { n.falarPerto(p, "Minha proteção custa 8 esmeraldas."); return; }
+        if (!casado) n.inventario.addItem(new ItemStack(Items.EMERALD, 8));
+        n.guarda = p.getUUID();
+        n.guardaAte = casado ? Long.MAX_VALUE : n.level().getGameTime() + 12000;
+        n.esperandoAqui = false; n.esperandoCom = null; n.tarefaTipo = null; n.sentado = 0;
+        n.stopSleeping();
+        armar(n);
+        n.falarPerto(p, casado ? "Ninguém encosta em você enquanto eu estiver aqui!" : "Contrato fechado: 10 minutos protegendo você.");
+    }
+
+    private static boolean proteger(Npc n, ServerLevel m) {
+        ServerPlayer dono = m.getServer().getPlayerList().getPlayer(n.guarda);
+        boolean acabou = m.getGameTime() >= n.guardaAte
+                || (n.guardaAte == Long.MAX_VALUE && dono != null && !n.casadoCom(dono));
+        if (acabou) {
+            n.guarda = null;
+            n.setTarget(null);
+            if (dono != null) n.falarPerto(dono, "Meu tempo de proteção acabou.");
+            return false;
+        }
+        if (dono == null || dono.level() != m) return false;
+        var alvo = n.getTarget();
+        if (alvo == null || !alvo.isAlive() || alvo.distanceTo(dono) > 20 || alvo instanceof net.minecraft.world.entity.player.Player) {
+            alvo = dono.getLastHurtByMob();
+            if (!ameaca(n, dono, alvo)) alvo = dono.getLastHurtMob();
+            if (!ameaca(n, dono, alvo)) {
+                alvo = m.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, dono.getBoundingBox().inflate(12),
+                                e -> e.isAlive() && n.hasLineOfSight(e)).stream()
+                        .min(Comparator.comparingDouble(e -> dono.distanceToSqr(e))).orElse(null);
+            }
+            n.setTarget(alvo);
+        }
+        if (alvo != null) armar(n);
+        else imitar(n, dono);
+        return true;
+    }
+
+    private static boolean ameaca(Npc n, ServerPlayer dono, net.minecraft.world.entity.LivingEntity e) {
+        return e != null && e != n && e.isAlive() && e.distanceTo(dono) < 16
+                && !(e instanceof net.minecraft.world.entity.player.Player)
+                && (e instanceof net.minecraft.world.entity.monster.Enemy || e == dono.getLastHurtByMob());
+    }
+
+    static void agredido(Npc n, ServerPlayer p) {
+        if (n.feminino() && n.casadoCom(p)) {
+            n.trabalhando(8, 240);
+            n.getNavigation().stop();
+            n.falarPerto(p, "Por que você fez isso comigo...?");
+            som(n, SoundEvents.VILLAGER_HURT);
+            for (Npc outro : n.level().getEntitiesOfClass(Npc.class, n.getBoundingBox().inflate(24), o -> o != n))
+                inimizade(outro, p);
+        } else if (!n.feminino() && !p.getUUID().equals(n.inimigo)) {
+            inimizade(n, p);
+            n.falarPerto(p, "Você me atacou? Então prepare-se, isso é um duelo!");
+        }
+    }
+
+    private static void inimizade(Npc n, ServerPlayer p) {
+        parar(n);
+        n.inimigo = p.getUUID();
+        n.guarda = null; n.seguindo = null; n.tarefaTipo = null; n.esperandoAqui = false; n.sentado = 0;
+        n.stopSleeping();
+        armar(n);
+    }
+
+    private static boolean duelar(Npc n, ServerLevel m) {
+        ServerPlayer p = m.getServer().getPlayerList().getPlayer(n.inimigo);
+        if (p == null || p.level() != m) return false;
+        if (!p.isAlive()) { fazerAsPazes(n); return false; }
+        if (p.isCreative() || p.isSpectator() || n.distanceTo(p) > 32) { n.setTarget(null); return false; }
+        n.setTarget(p);
+        return true;
+    }
+
+    private static void fazerAsPazes(Npc n) {
+        n.inimigo = null;
+        n.setTarget(null);
+        n.setLastHurtByMob(null);
+        n.getNavigation().stop();
+    }
+
+    static void tentarPerdao(Npc n, ServerPlayer p, ItemStack mao) {
+        if (!(mao.is(Items.POPPY) || mao.is(Items.ROSE_BUSH) || mao.is(Items.APPLE) || mao.is(Items.GOLDEN_APPLE)
+                || mao.is(Items.EMERALD) || mao.is(Items.DIAMOND))) {
+            n.falarPerto(p, "Não quero conversa. Só aceito desculpas com uma rosa, maçã, esmeralda ou diamante.");
+            return;
+        }
+        ItemStack presente = mao.copy();
+        presente.setCount(1);
+        if (!p.isCreative()) mao.shrink(1);
+        n.inventario.addItem(presente);
+        fazerAsPazes(n);
+        n.falarPerto(p, "Está bem... eu te perdoo. Somos aliados de novo.");
+        if (n.feminino() && n.casadoCom(p)) {
+            n.trabalhando(0, 1);
+            for (Npc outro : n.level().getEntitiesOfClass(Npc.class, n.getBoundingBox().inflate(48)))
+                if (p.getUUID().equals(outro.inimigo)) fazerAsPazes(outro);
+        }
     }
 
     private static void pedirComida(Npc n, ServerLevel m) {

@@ -105,6 +105,7 @@ public class Cliente {
                 case 4 -> "plantar";
                 case 5 -> "construir";
                 case 7 -> "pescar";
+                case 8 -> "chorar";
                 default -> "parado";
             };
             tocarAnim(npc, nome);
@@ -146,7 +147,17 @@ public class Cliente {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == null) { CAMADAS.clear(); ANIM_ATUAL.clear(); GESTO_VISTO.clear(); FIXA.clear(); return; }
             if (mc.isPaused()) return;
-            for (var e : mc.level.entitiesForRendering()) if (e instanceof Npc npc) animar(npc);
+            for (var e : mc.level.entitiesForRendering()) {
+                if (!(e instanceof Npc npc)) continue;
+                animar(npc);
+                if (npc.acao() == 8 && npc.tickCount % 2 == 0) { // lagrimas saindo dos olhos
+                    var frente = net.minecraft.world.phys.Vec3.directionFromRotation(0, npc.yHeadRot);
+                    for (int lado = -1; lado <= 1; lado += 2)
+                        mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.FALLING_WATER,
+                                npc.getX() + frente.x * 0.3 - frente.z * 0.12 * lado, npc.getEyeY() - 0.05,
+                                npc.getZ() + frente.z * 0.3 + frente.x * 0.12 * lado, 0, 0, 0);
+                }
+            }
         }
     }
 
@@ -180,23 +191,17 @@ public class Cliente {
 
     public static class DesenhoNpc extends HumanoidMobRenderer<Npc, PlayerModel<Npc>> {
         private final PlayerModel<Npc> modeloProprio;
-        private static final ResourceLocation[] SKINS_F = new ResourceLocation[6];
-        private static final ResourceLocation[] SKINS_M = new ResourceLocation[6];
-        static {
-            for (int i = 0; i < 6; i++) {
-                SKINS_F[i] = new ResourceLocation(NpcsMod.ID, "textures/entity/skin_f" + i + ".png");
-                SKINS_M[i] = new ResourceLocation(NpcsMod.ID, "textures/entity/skin_m" + i + ".png");
-            }
-        }
+        private final PlayerModel<Npc> modeloFino;
 
         public DesenhoNpc(EntityRendererProvider.Context ctx) {
             super(ctx, new ModeloNpc(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
             modeloProprio = this.model;
+            modeloFino = new ModeloNpc(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true);
         }
 
         @Override public void render(Npc npc, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffer, int luz) {
-            this.model = modeloProprio;
+            this.model = com.jason.npcs.Skins.fina(npc.feminino(), pele(npc)) ? modeloFino : modeloProprio;
             super.render(npc, yaw, partial, pose, buffer, luz);
             String texto = BALOES.get(npc.getId());
             if (texto == null || System.currentTimeMillis() > BALAO_ATE.getOrDefault(npc.getId(), 0L)) return;
@@ -224,18 +229,23 @@ public class Cliente {
             pose.popPose();
         }
 
+        private static int pele(Npc npc) {
+            return Math.floorMod(npc.pele(), npc.feminino() ? com.jason.npcs.Skins.FEMININAS : com.jason.npcs.Skins.MASCULINAS);
+        }
+
         @Override public net.minecraft.world.phys.Vec3 getRenderOffset(Npc npc, float parcial) {
             double y = npc.acao() == 6 ? -0.45 : npc.isCrouching() ? -0.125 : 0;
             return new net.minecraft.world.phys.Vec3(0, y, 0);
         }
 
         @Override public ResourceLocation getTextureLocation(Npc npc) {
-            return npc.feminino() ? SKINS_F[Math.floorMod(npc.pele(), 6)] : SKINS_M[Math.floorMod(npc.pele(), 6)];
+            return new ResourceLocation(NpcsMod.ID, "textures/entity/" + (npc.feminino() ? "f" : "m") + pele(npc) + ".png");
         }
     }
 
     public static class ModeloNpc extends PlayerModel<Npc> {
         public ModeloNpc(ModelPart raiz) { super(raiz, false); }
+        public ModeloNpc(ModelPart raiz, boolean fino) { super(raiz, fino); }
 
         @Override public void setupAnim(Npc npc, float balanco, float qtdBalanco, float idade,
                                         float yawCabeca, float pitchCabeca) {
@@ -354,6 +364,14 @@ public class Cliente {
             }
             if (atual.estadoCivil().equals("Casado com você")) {
                 botao("Interação", y + extra, () -> Minecraft.getInstance().setScreen(new TelaInteracao()));
+                extra += 26;
+            }
+            boolean casado = atual.estadoCivil().equals("Casado com você");
+            boolean protegendo = atual.movimento().equals("protegendo");
+            if (casado || !protegendo) {
+                String rotulo = casado ? (protegendo ? "Encerrar aliança" : "Aliança (me defender)")
+                        : "Contratar: 8 esmeraldas (10 min)";
+                botao(rotulo, y + extra, () -> { Rede.simples(atual.id(), 11); onClose(); });
                 extra += 26;
             }
             botao("Fechar", y + extra, this::onClose);

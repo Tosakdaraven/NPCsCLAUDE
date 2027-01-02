@@ -85,6 +85,7 @@ public class Rede {
                             case 5 -> npc.andarLivre(p);
                             case 6, 7, 8 -> Vida.iniciar(npc, p, m.acao() - 5);
                             case 9 -> Vida.residencia(npc, p);
+                            case 11 -> Vida.contratar(npc, p);
                             case 10 -> { if (p.getUUID().equals(npc.parceiro)) Vida.parar(npc); }
                             default -> npc.liberar(p);
                         }

@@ -136,6 +136,9 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     final Map<UUID, int[]> ofertas = new HashMap<>();
     private final List<BlockPos> andaimes = new ArrayList<>();
     BlockPos margem;
+    UUID guarda, inimigo, pedidoEmprestimo;
+    long guardaAte, proximaCura, proximaComida, cobrarEm;
+    ItemStack emprestimo = ItemStack.EMPTY, pedidoItem = ItemStack.EMPTY;
     final java.util.Set<BlockPos> margensRuins = new java.util.HashSet<>();
     private final java.util.Set<Long> chunksPresos = new java.util.HashSet<>();
     private long chunkCentro = Long.MIN_VALUE;
@@ -171,7 +174,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private void gerarIdentidade() {
         boolean feminino = random.nextBoolean();
         entityData.set(GENERO, feminino ? 0 : 1);
-        entityData.set(PELE, random.nextInt(6)); // 0-5 dentro do genero
+        entityData.set(PELE, random.nextInt(feminino ? Skins.FEMININAS : Skins.MASCULINAS));
         entityData.set(PERSONALIDADE, random.nextInt(PERSONALIDADES.length));
         nome = feminino ? NOMES_F[random.nextInt(NOMES_F.length)] : NOMES_M[random.nextInt(NOMES_M.length)];
         atualizarNome();
@@ -245,13 +248,15 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.75) {
             @Override public boolean canUse() {
                 return !esperandoAqui && seguindo == null && tarefaTipo == null && parceiro == null && sentado == 0
-                        && hospedeAte == 0 && porta == null && !isSleeping() && super.canUse();
+                        && hospedeAte == 0 && porta == null && guarda == null && inimigo == null && !isSleeping() && super.canUse();
             }
         });
         goalSelector.addGoal(7, new LookAtPlayerGoal(this, Player.class, 8));
         goalSelector.addGoal(8, new RandomLookAroundGoal(this));
         targetSelector.addGoal(1, new HurtByTargetGoal(this) {
-            @Override public boolean canUse() { return equipadoParaLutar() && super.canUse(); }
+            @Override public boolean canUse() {
+                return !(getLastHurtByMob() instanceof Player) && equipadoParaLutar() && super.canUse();
+            }
         });
         targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Monster.class, true) {
             @Override public boolean canUse() { return equipadoParaLutar() && super.canUse(); }
@@ -266,7 +271,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         return espada && armadura;
     }
 
-    String movimento() { return esperandoAqui ? "esperando" : seguindo != null ? "seguindo" : "livre"; }
+    String movimento() {
+        if (!esperandoAqui && protegendo()) return "protegendo"; return esperandoAqui ? "esperando" : seguindo != null ? "seguindo" : "livre"; }
 
     @Override public void performRangedAttack(LivingEntity alvo, float forca) {
         Arrow flecha = new Arrow(level(), this);
@@ -281,6 +287,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!(jogador instanceof ServerPlayer p)) return InteractionResult.PASS;
         ItemStack naMao = p.getItemInHand(mao);
+        if (p.getUUID().equals(inimigo)) {
+            if (mao == InteractionHand.MAIN_HAND) Vida.tentarPerdao(this, p, naMao);
+            return InteractionResult.CONSUME;
+        }
         if (naMao.is(NpcsMod.ANEL_PRATA.get()) && mao == InteractionHand.MAIN_HAND) {
             if (confiancaDe(p) >= 100 && conjuge == null) {
                 if (!p.isCreative()) naMao.shrink(1);
@@ -611,6 +621,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         updateSwingTime();
         super.aiStep();
     }
+
+    boolean protegendo() { return guarda != null && level().getGameTime() < guardaAte; }
 
     public int interacao() { return entityData.get(INTERACAO); }
     void sincronizarInteracao(int v) { entityData.set(INTERACAO, v); }
@@ -1202,10 +1214,13 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             gesticular(4);
         }
         if (ok && !level().isClientSide && fonte.getEntity() instanceof LivingEntity agressor
-                && !(agressor instanceof Player) && getHealth() < 10) {
+                && !(agressor instanceof Player) && getHealth() < 10 && !protegendo()) {
             fugindoTimer = 100; fugirDe = agressor.position(); tarefaTipo = null; setTarget(null);
         }
-        if (ok && fonte.getEntity() instanceof ServerPlayer p) ganharConfianca(p, -8);
+        if (ok && fonte.getEntity() instanceof ServerPlayer p) {
+            ganharConfianca(p, -8);
+            if (!p.isCreative() && !p.isSpectator()) Vida.agredido(this, p);
+        }
         return ok;
     }
 
@@ -1224,6 +1239,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         super.addAdditionalSaveData(tag);
         tag.putString("nome", nome);
         tag.putString("sonho", sonho);
+        tag.putBoolean("skinNova", true);
+        if (guarda != null) { tag.putUUID("guarda", guarda); tag.putLong("guardaAte", guardaAte); }
+        if (inimigo != null) tag.putUUID("inimigo", inimigo);
+        if (!emprestimo.isEmpty()) tag.put("emprestimo", emprestimo.save(new CompoundTag()));
         if (pontoEspera != null) tag.putLong("pontoEspera", pontoEspera.asLong());
         tag.putInt("genero", entityData.get(GENERO));
         tag.putInt("pele", entityData.get(PELE));
@@ -1252,6 +1271,9 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         super.readAdditionalSaveData(tag);
         nome = tag.getString("nome");
         sonho = tag.getString("sonho");
+        if (tag.hasUUID("guarda")) { guarda = tag.getUUID("guarda"); guardaAte = tag.getLong("guardaAte"); }
+        if (tag.hasUUID("inimigo")) inimigo = tag.getUUID("inimigo");
+        if (tag.contains("emprestimo")) emprestimo = ItemStack.of(tag.getCompound("emprestimo"));
         if (tag.contains("pontoEspera")) pontoEspera = BlockPos.of(tag.getLong("pontoEspera"));
         entityData.set(GENERO, tag.getInt("genero"));
         entityData.set(PELE, tag.getInt("pele"));
@@ -1275,5 +1297,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             try { confianca.put(UUID.fromString(chave), conf.getInt(chave)); } catch (Exception ignored) {}
         }
         if (!nome.isEmpty()) atualizarNome();
+        if (!tag.contains("skinNova"))
+            entityData.set(PELE, random.nextInt(feminino() ? Skins.FEMININAS : Skins.MASCULINAS));
     }
 }

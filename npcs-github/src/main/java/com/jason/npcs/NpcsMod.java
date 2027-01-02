@@ -54,6 +54,7 @@ public class NpcsMod {
         bus.addListener((EntityAttributeCreationEvent e) -> e.put(NPC.get(), Npc.atributos().build()));
         bus.addListener((BuildCreativeModeTabContentsEvent e) -> {
             if (e.getTabKey() == CreativeModeTabs.SPAWN_EGGS) e.accept(OVO);
+            if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) e.accept(ANEL_PRATA);
         });
         bus.addListener((FMLCommonSetupEvent e) -> e.enqueueWork(() ->
                 SpawnPlacements.register(NPC.get(), SpawnPlacements.Type.ON_GROUND,
@@ -76,8 +77,8 @@ public class NpcsMod {
             long perto = mundo.getEntitiesOfClass(Npc.class, p.getBoundingBox().inflate(64)).size();
             boolean vila = !mundo.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class,
                     p.getBoundingBox().inflate(48)).isEmpty();
-            if (perto >= (vila ? 8 : 4)) continue;
-            if (r.nextDouble() > (vila ? 0.85 : 0.35)) continue;
+            if (perto >= (vila ? 6 : 3)) continue;
+            if (r.nextDouble() > (vila ? 0.65 : 0.25)) continue;
             double ang = r.nextDouble() * Math.PI * 2, dist = 24 + r.nextDouble() * 24;
             int x = (int) (p.getX() + Math.cos(ang) * dist), z = (int) (p.getZ() + Math.sin(ang) * dist);
             int y = mundo.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
